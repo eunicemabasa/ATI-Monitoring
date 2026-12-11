@@ -1,0 +1,86 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Check if request is authenticated
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    // Strictly restrict Super Admin write and management permissions to eunice.mabasa@neu.edu.ph, c.nino.ati.da@gmail.com, and h.ambrosio.ati.da@gmail.com
+    function isSuperAdmin() {
+      return isSignedIn() &&
+        request.auth.token.email != null &&
+        (
+          request.auth.token.email.lower() == 'eunice.mabasa@neu.edu.ph' ||
+          request.auth.token.email.lower() == 'c.nino.ati.da@gmail.com' ||
+          request.auth.token.email.lower() == 'h.ambrosio.ati.da@gmail.com'
+        ) &&
+        request.auth.token.email_verified == true;
+    }
+
+    // Personnel profiles: readable by viewers, editable only by Super Admin
+    match /persons/{personId} {
+      allow read: if true;
+      allow write: if isSuperAdmin();
+    }
+
+    // Training records: readable by viewers, editable only by Super Admin
+    match /training_records/{recordId} {
+      allow read: if true;
+      allow write: if isSuperAdmin();
+    }
+
+    // Custom L&D categories: readable by viewers, editable only by Super Admin
+    match /custom_categories/{categoryId} {
+      allow read: if true;
+      allow write: if isSuperAdmin();
+    }
+
+    // User profiles: readable by all, users can write own profile, Super Admin can update
+    match /users/{userId} {
+      allow read: if true;
+      allow write: if isSignedIn() && (request.auth.uid == userId || isSuperAdmin());
+    }
+
+    // Visitor logs: readable by visitors/admins, loggable by active sessions, deletable by Super Admin
+    match /visitor_logs/{logId} {
+      allow read: if true;
+      allow create, update: if true;
+      allow delete: if isSuperAdmin();
+    }
+
+    // Activity audit trail: readable by visitors/admins, recordable on user action, deletable by Super Admin
+    match /activity_logs/{activityId} {
+      allow read: if true;
+      allow create: if true;
+      allow update, delete: if isSuperAdmin();
+    }
+
+    // Shared monitoring settings (years): readable by viewers, editable only by Super Admin
+    function isValidMonitoringYears(data) {
+      return data.keys().hasAll(['customYears', 'removedYears']) &&
+        data.keys().hasOnly(['id', 'customYears', 'removedYears', 'updatedAt']) &&
+        data.customYears is list &&
+        data.customYears.size() <= 50 &&
+        data.removedYears is list &&
+        data.removedYears.size() <= 50 &&
+        (!('id' in data) || (data.id is string && data.id.size() <= 64)) &&
+        (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 64));
+    }
+
+    match /portal_settings/{settingId} {
+      allow read: if true;
+      allow create, update: if isSuperAdmin() &&
+        settingId.size() <= 64 &&
+        settingId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        isValidMonitoringYears(request.resource.data);
+      allow delete: if isSuperAdmin();
+    }
+
+    // Connection testing
+    match /test/{docId} {
+      allow read, write: if true;
+    }
+  }
+}

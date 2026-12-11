@@ -1,0 +1,6 @@
+{
+  "name": "Employee Learning & Development Monitoring Platform",
+  "description": "An organized web-based monitoring platform for employee Learning and Development (L&D) records, training hours, programs, and centralized CSV workflows.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

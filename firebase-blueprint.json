@@ -1,0 +1,155 @@
+{
+  "entities": {
+    "Person": {
+      "title": "Person Profile",
+      "description": "Employee or staff person profile with organizational details",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "email": { "type": "string" },
+        "department": { "type": "string" },
+        "jobTitle": { "type": "string" },
+        "phone": { "type": "string" },
+        "avatarUrl": { "type": "string" },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["id", "name", "department", "jobTitle"]
+    },
+    "TrainingRecord": {
+      "title": "Training Record",
+      "description": "Employee Learning and Development training course record",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "employeeId": { "type": "string" },
+        "employeeName": { "type": "string" },
+        "employeeEmail": { "type": "string" },
+        "department": { "type": "string" },
+        "jobTitle": { "type": "string" },
+        "courseTitle": { "type": "string" },
+        "category": { "type": "string" },
+        "typeOfLd": { "type": "string" },
+        "provider": { "type": "string" },
+        "deliveryMode": { "type": "string" },
+        "durationHours": { "type": "number" },
+        "startDate": { "type": "string" },
+        "completionDate": { "type": "string" },
+        "status": { "type": "string" },
+        "score": { "type": "number" },
+        "certificateId": { "type": "string" },
+        "isMandatory": { "type": "boolean" },
+        "notes": { "type": "string" }
+      },
+      "required": ["id", "employeeId", "employeeName", "courseTitle", "category", "durationHours", "status"]
+    },
+    "UserProfile": {
+      "title": "User Profile",
+      "description": "Authorized L&D administrator or user",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "email": { "type": "string" },
+        "name": { "type": "string" },
+        "role": { "type": "string" },
+        "avatarUrl": { "type": "string" }
+      },
+      "required": ["id", "email", "name"]
+    },
+    "CategoryItem": {
+      "title": "Category Item",
+      "description": "Custom or standard L&D category classification",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "code": { "type": "string" },
+        "description": { "type": "string" },
+        "typeOfLd": { "type": "string" },
+        "isCustom": { "type": "boolean" },
+        "createdAt": { "type": "string" }
+      },
+      "required": ["id", "name"]
+    },
+    "VisitorLog": {
+      "title": "Visitor Log",
+      "description": "Session record of platform visitors and access history",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "userId": { "type": "string" },
+        "userName": { "type": "string" },
+        "userEmail": { "type": "string" },
+        "userRole": { "type": "string" },
+        "avatarUrl": { "type": "string" },
+        "visitedAt": { "type": "string" },
+        "lastActiveAt": { "type": "string" },
+        "deviceInfo": { "type": "string" },
+        "actionsCount": { "type": "number" }
+      },
+      "required": ["id", "userName", "userEmail", "visitedAt"]
+    },
+    "ActivityLog": {
+      "title": "Activity Audit Log",
+      "description": "Comprehensive history of visitor actions and system operations",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "visitorId": { "type": "string" },
+        "userId": { "type": "string" },
+        "userName": { "type": "string" },
+        "userEmail": { "type": "string" },
+        "userRole": { "type": "string" },
+        "actionType": { "type": "string" },
+        "actionTitle": { "type": "string" },
+        "actionDetails": { "type": "string" },
+        "targetEntity": { "type": "string" },
+        "timestamp": { "type": "string" }
+      },
+      "required": ["id", "userName", "actionType", "actionTitle", "timestamp"]
+    },
+    "PortalSettings": {
+      "title": "Portal Settings",
+      "description": "Shared monitoring configuration such as custom and removed calendar years",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "customYears": { "type": "array" },
+        "removedYears": { "type": "array" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["customYears", "removedYears"]
+    }
+  },
+  "firestore": {
+    "/persons/{personId}": {
+      "schema": "Person",
+      "description": "Personnel and employee directory profiles"
+    },
+    "/training_records/{recordId}": {
+      "schema": "TrainingRecord",
+      "description": "Central collection of employee training records"
+    },
+    "/users/{userId}": {
+      "schema": "UserProfile",
+      "description": "Registered and authorized portal user profiles"
+    },
+    "/custom_categories/{categoryId}": {
+      "schema": "CategoryItem",
+      "description": "Custom Learning and Development categories"
+    },
+    "/visitor_logs/{logId}": {
+      "schema": "VisitorLog",
+      "description": "Visitor session history and login tracking"
+    },
+    "/activity_logs/{activityId}": {
+      "schema": "ActivityLog",
+      "description": "Audit history of actions performed by visitors"
+    },
+    "/portal_settings/{settingId}": {
+      "schema": "PortalSettings",
+      "description": "Shared monitoring years and portal display settings"
+    }
+  }
+}
