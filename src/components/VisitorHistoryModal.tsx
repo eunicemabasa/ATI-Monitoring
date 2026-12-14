@@ -10,13 +10,9 @@ import {
   History,
   UserCheck,
   Search,
-  Filter,
   Download,
   RefreshCw,
   Clock,
-  Sparkles,
-  ShieldCheck,
-  Eye,
   FileSpreadsheet,
   Upload,
   PlusCircle,
@@ -25,10 +21,14 @@ import {
   Compass,
   LogIn,
   Layers,
-  Laptop,
-  CheckCircle2,
+  ArrowUpDown,
+  Calendar,
+  ChevronDown,
+  ChevronRight,
 } from 'lucide-react';
-import { AtiLogo } from './AtiLogo';
+
+export type HistoryGroupBy = 'day' | 'week' | 'month';
+type SortOrder = 'newest' | 'oldest';
 
 interface VisitorHistoryModalProps {
   isOpen: boolean;
@@ -37,6 +37,235 @@ interface VisitorHistoryModalProps {
   activities: ActivityLog[];
   onRefresh?: () => void;
   isSuperAdmin?: boolean;
+}
+
+interface PeriodBucket<T> {
+  key: string;
+  label: string;
+  sublabel: string;
+  sortTime: number;
+  items: T[];
+}
+
+function getMondayStart(d: Date): Date {
+  const date = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+  const day = date.getDay();
+  const diff = day === 0 ? -6 : 1 - day;
+  date.setDate(date.getDate() + diff);
+  return date;
+}
+
+function formatShortDate(d: Date, includeYear = true): string {
+  return d.toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    ...(includeYear ? { year: 'numeric' } : {}),
+  });
+}
+
+function getPeriodMeta(
+  isoString: string,
+  groupBy: HistoryGroupBy
+): {
+  key: string;
+  label: string;
+  sublabel: string;
+  sortTime: number;
+} {
+  const parsed = new Date(isoString);
+  if (Number.isNaN(parsed.getTime())) {
+    return { key: 'unknown', label: 'Earlier', sublabel: '', sortTime: 0 };
+  }
+
+  const now = new Date();
+  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const yesterdayStart = todayStart - 24 * 60 * 60 * 1000;
+
+  if (groupBy === 'day') {
+    const dayStart = new Date(parsed.getFullYear(), parsed.getMonth(), parsed.getDate());
+    const t = dayStart.getTime();
+    const yyyy = dayStart.getFullYear();
+    const mm = String(dayStart.getMonth() + 1).padStart(2, '0');
+    const dd = String(dayStart.getDate()).padStart(2, '0');
+    const key = `${yyyy}-${mm}-${dd}`;
+    const weekday = dayStart.toLocaleDateString('en-US', { weekday: 'long' });
+    const fullDate = formatShortDate(dayStart, true);
+
+    if (t === todayStart) {
+      return { key, label: fullDate, sublabel: `Today · ${weekday}`, sortTime: t };
+    }
+    if (t === yesterdayStart) {
+      return { key, label: fullDate, sublabel: `Yesterday · ${weekday}`, sortTime: t };
+    }
+    return { key, label: fullDate, sublabel: weekday, sortTime: t };
+  }
+
+  if (groupBy === 'week') {
+    const weekStart = getMondayStart(parsed);
+    const weekEnd = new Date(weekStart);
+    weekEnd.setDate(weekStart.getDate() + 6);
+
+    const currentWeekStart = getMondayStart(now).getTime();
+    const lastWeekStart = currentWeekStart - 7 * 24 * 60 * 60 * 1000;
+    const t = weekStart.getTime();
+
+    const yyyy = weekStart.getFullYear();
+    const mm = String(weekStart.getMonth() + 1).padStart(2, '0');
+    const dd = String(weekStart.getDate()).padStart(2, '0');
+    const key = `week-${yyyy}-${mm}-${dd}`;
+
+    const sameYear = weekStart.getFullYear() === weekEnd.getFullYear();
+    const rangeText = `${formatShortDate(weekStart, !sameYear)} – ${formatShortDate(weekEnd, true)}`;
+
+    if (t === currentWeekStart) {
+      return { key, label: rangeText, sublabel: 'This Week', sortTime: t };
+    }
+    if (t === lastWeekStart) {
+      return { key, label: rangeText, sublabel: 'Last Week', sortTime: t };
+    }
+    return { key, label: rangeText, sublabel: 'Weekly Period', sortTime: t };
+  }
+
+  const monthStart = new Date(parsed.getFullYear(), parsed.getMonth(), 1);
+  const t = monthStart.getTime();
+  const key = `${monthStart.getFullYear()}-${String(monthStart.getMonth() + 1).padStart(2, '0')}`;
+  const monthLabel = monthStart.toLocaleDateString('en-US', {
+    month: 'long',
+    year: 'numeric',
+  });
+  const isCurrentMonth =
+    monthStart.getFullYear() === now.getFullYear() && monthStart.getMonth() === now.getMonth();
+
+  return {
+    key,
+    label: monthLabel,
+    sublabel: isCurrentMonth ? 'This Month' : 'Monthly Period',
+    sortTime: t,
+  };
+}
+
+function formatTimeColumn(isoString: string): { date: string; time: string; relative: string } {
+  const d = new Date(isoString);
+  if (Number.isNaN(d.getTime())) return { date: '—', time: '', relative: '' };
+  const dateStr = d.toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+  });
+  const timeStr = d.toLocaleTimeString('en-US', {
+    hour: 'numeric',
+    minute: '2-digit',
+    hour12: true,
+  });
+  return {
+    date: dateStr,
+    time: timeStr,
+    relative: formatRelativeTime(isoString),
+  };
+}
+
+function getActionVisual(type: ActivityActionType) {
+  switch (type) {
+    case 'create_record':
+      return {
+        icon: PlusCircle,
+        label: 'Added Record',
+        iconBox: 'bg-emerald-50 border-emerald-200/80',
+        iconColor: 'text-emerald-700',
+        labelColor: 'text-emerald-800',
+      };
+    case 'update_record':
+      return {
+        icon: Edit3,
+        label: 'Updated Record',
+        iconBox: 'bg-amber-50 border-amber-200/80',
+        iconColor: 'text-amber-700',
+        labelColor: 'text-amber-800',
+      };
+    case 'delete_record':
+      return {
+        icon: Trash2,
+        label: 'Deleted Record',
+        iconBox: 'bg-rose-50 border-rose-200/80',
+        iconColor: 'text-rose-700',
+        labelColor: 'text-rose-800',
+      };
+    case 'export':
+      return {
+        icon: FileSpreadsheet,
+        label: 'Exported Report',
+        iconBox: 'bg-teal-50 border-teal-200/80',
+        iconColor: 'text-teal-700',
+        labelColor: 'text-teal-800',
+      };
+    case 'import':
+      return {
+        icon: Upload,
+        label: 'Imported CSV',
+        iconBox: 'bg-indigo-50 border-indigo-200/80',
+        iconColor: 'text-indigo-700',
+        labelColor: 'text-indigo-800',
+      };
+    case 'manage_person':
+      return {
+        icon: UserCheck,
+        label: 'Personnel Change',
+        iconBox: 'bg-sky-50 border-sky-200/80',
+        iconColor: 'text-sky-700',
+        labelColor: 'text-sky-800',
+      };
+    case 'manage_category':
+      return {
+        icon: Layers,
+        label: 'Category Change',
+        iconBox: 'bg-purple-50 border-purple-200/80',
+        iconColor: 'text-purple-700',
+        labelColor: 'text-purple-800',
+      };
+    case 'manage_year':
+      return {
+        icon: Clock,
+        label: 'Year Setting',
+        iconBox: 'bg-amber-50 border-amber-200/80',
+        iconColor: 'text-amber-700',
+        labelColor: 'text-amber-800',
+      };
+    case 'navigation':
+    case 'search_filter':
+      return {
+        icon: Compass,
+        label: 'Viewed Page',
+        iconBox: 'bg-stone-100 border-stone-200/80',
+        iconColor: 'text-stone-500',
+        labelColor: 'text-stone-600',
+      };
+    case 'login':
+    case 'logout':
+      return {
+        icon: LogIn,
+        label: type === 'login' ? 'Signed In' : 'Signed Out',
+        iconBox: 'bg-sky-50 border-sky-200/80',
+        iconColor: 'text-sky-700',
+        labelColor: 'text-sky-800',
+      };
+    default:
+      return {
+        icon: History,
+        label: 'Activity',
+        iconBox: 'bg-stone-100 border-stone-200/80',
+        iconColor: 'text-stone-500',
+        labelColor: 'text-stone-600',
+      };
+  }
+}
+
+function getInitials(name: string): string {
+  return (name || 'U')
+    .split(' ')
+    .map((n) => n[0])
+    .join('')
+    .slice(0, 2)
+    .toUpperCase();
 }
 
 export const VisitorHistoryModal: React.FC<VisitorHistoryModalProps> = ({
@@ -50,40 +279,83 @@ export const VisitorHistoryModal: React.FC<VisitorHistoryModalProps> = ({
   const [selectedActionFilter, setSelectedActionFilter] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [activeTab, setActiveTab] = useState<'timeline' | 'visitors'>('timeline');
+  const [groupBy, setGroupBy] = useState<HistoryGroupBy>('day');
+  const [sortOrder, setSortOrder] = useState<SortOrder>('newest');
+  const [collapsedBuckets, setCollapsedBuckets] = useState<Record<string, boolean>>({});
   const [isRefreshing, setIsRefreshing] = useState(false);
 
-  // Identify the Last / Most Recent Visitor
+  const periodCounts = useMemo(() => {
+    const now = new Date();
+    const todayDate = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const todayStart = todayDate.getTime();
+    const weekStartDate = getMondayStart(now);
+    const weekEndDate = new Date(weekStartDate);
+    weekEndDate.setDate(weekStartDate.getDate() + 6);
+    const weekStart = weekStartDate.getTime();
+    const monthStart = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
+
+    let today = 0;
+    let thisWeek = 0;
+    let thisMonth = 0;
+
+    const list = activeTab === 'timeline' ? activities : visitors;
+    list.forEach((item) => {
+      const iso = 'timestamp' in item ? item.timestamp : item.visitedAt;
+      const t = new Date(iso).getTime();
+      if (Number.isNaN(t)) return;
+      if (t >= todayStart) today++;
+      if (t >= weekStart) thisWeek++;
+      if (t >= monthStart) thisMonth++;
+    });
+
+    const todayLabel = formatShortDate(todayDate, false);
+    const weekLabel = `${formatShortDate(weekStartDate, false)}–${weekEndDate.getDate()}`;
+    const monthLabel = now.toLocaleDateString('en-US', { month: 'short', year: 'numeric' });
+
+    return { today, thisWeek, thisMonth, todayLabel, weekLabel, monthLabel };
+  }, [activities, visitors, activeTab]);
+
+  const sortedVisitors = useMemo(() => {
+    const copy = [...(visitors || [])];
+    copy.sort((a, b) => {
+      const diff = new Date(b.visitedAt).getTime() - new Date(a.visitedAt).getTime();
+      return sortOrder === 'newest' ? diff : -diff;
+    });
+    return copy;
+  }, [visitors, sortOrder]);
+
   const lastVisitor = useMemo(() => {
     if (!visitors || visitors.length === 0) return null;
-    return visitors[0];
+    return [...visitors].sort(
+      (a, b) => new Date(b.visitedAt).getTime() - new Date(a.visitedAt).getTime()
+    )[0];
   }, [visitors]);
 
-  // Filter activities based on selected visitor, filter category, and search query
   const filteredActivities = useMemo(() => {
-    return activities.filter((act) => {
-      // Visitor filter
+    const filtered = activities.filter((act) => {
       if (selectedVisitorId !== 'all') {
-        if (act.visitorId && act.visitorId !== selectedVisitorId) {
-          // If activity doesn't have matching visitorId, check userEmail as fallback
-          const targetVis = visitors.find((v) => v.id === selectedVisitorId);
-          if (!targetVis || targetVis.userEmail !== act.userEmail) {
+        const targetVis = visitors.find((v) => v.id === selectedVisitorId);
+        if (act.visitorId) {
+          if (act.visitorId !== selectedVisitorId && (!targetVis || targetVis.userEmail !== act.userEmail)) {
             return false;
           }
-        } else if (!act.visitorId) {
-          const targetVis = visitors.find((v) => v.id === selectedVisitorId);
-          if (!targetVis || targetVis.userEmail !== act.userEmail) {
-            return false;
-          }
+        } else if (!targetVis || targetVis.userEmail !== act.userEmail) {
+          return false;
         }
       }
 
-      // Action type filter
       if (selectedActionFilter !== 'all') {
         if (selectedActionFilter === 'edits') {
           if (
-            !['create_record', 'update_record', 'delete_record', 'manage_person', 'manage_category', 'manage_year'].includes(
-              act.actionType
-            )
+            ![
+              'create_record',
+              'update_record',
+              'delete_record',
+              'manage_person',
+              'manage_category',
+              'manage_year',
+              'reset_data',
+            ].includes(act.actionType)
           ) {
             return false;
           }
@@ -102,7 +374,6 @@ export const VisitorHistoryModal: React.FC<VisitorHistoryModalProps> = ({
         }
       }
 
-      // Search query
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase();
         const matchesName = act.userName.toLowerCase().includes(q);
@@ -117,15 +388,69 @@ export const VisitorHistoryModal: React.FC<VisitorHistoryModalProps> = ({
 
       return true;
     });
-  }, [activities, selectedVisitorId, selectedActionFilter, searchQuery, visitors]);
 
-  // Count activities performed specifically by the last visitor
-  const lastVisitorActivitiesCount = useMemo(() => {
-    if (!lastVisitor) return 0;
-    return activities.filter(
-      (a) => a.visitorId === lastVisitor.id || a.userEmail === lastVisitor.userEmail
-    ).length;
-  }, [activities, lastVisitor]);
+    filtered.sort((a, b) => {
+      const diff = new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime();
+      return sortOrder === 'newest' ? diff : -diff;
+    });
+
+    return filtered;
+  }, [activities, selectedVisitorId, selectedActionFilter, searchQuery, visitors, sortOrder]);
+
+  const filteredVisitors = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return sortedVisitors;
+    return sortedVisitors.filter(
+      (v) =>
+        v.userName.toLowerCase().includes(q) ||
+        v.userEmail.toLowerCase().includes(q) ||
+        (v.deviceInfo || '').toLowerCase().includes(q)
+    );
+  }, [sortedVisitors, searchQuery]);
+
+  const groupedActivities = useMemo<PeriodBucket<ActivityLog>[]>(() => {
+    const map = new Map<string, PeriodBucket<ActivityLog>>();
+    filteredActivities.forEach((act) => {
+      const meta = getPeriodMeta(act.timestamp, groupBy);
+      const existing = map.get(meta.key);
+      if (existing) {
+        existing.items.push(act);
+      } else {
+        map.set(meta.key, {
+          key: meta.key,
+          label: meta.label,
+          sublabel: meta.sublabel,
+          sortTime: meta.sortTime,
+          items: [act],
+        });
+      }
+    });
+    const buckets = Array.from(map.values());
+    buckets.sort((a, b) => (sortOrder === 'newest' ? b.sortTime - a.sortTime : a.sortTime - b.sortTime));
+    return buckets;
+  }, [filteredActivities, groupBy, sortOrder]);
+
+  const groupedVisitors = useMemo<PeriodBucket<VisitorLog>[]>(() => {
+    const map = new Map<string, PeriodBucket<VisitorLog>>();
+    filteredVisitors.forEach((vis) => {
+      const meta = getPeriodMeta(vis.visitedAt, groupBy);
+      const existing = map.get(meta.key);
+      if (existing) {
+        existing.items.push(vis);
+      } else {
+        map.set(meta.key, {
+          key: meta.key,
+          label: meta.label,
+          sublabel: meta.sublabel,
+          sortTime: meta.sortTime,
+          items: [vis],
+        });
+      }
+    });
+    const buckets = Array.from(map.values());
+    buckets.sort((a, b) => (sortOrder === 'newest' ? b.sortTime - a.sortTime : a.sortTime - b.sortTime));
+    return buckets;
+  }, [filteredVisitors, groupBy, sortOrder]);
 
   if (!isOpen) return null;
 
@@ -133,612 +458,568 @@ export const VisitorHistoryModal: React.FC<VisitorHistoryModalProps> = ({
     if (onRefresh) {
       setIsRefreshing(true);
       await onRefresh();
-      setTimeout(() => setIsRefreshing(false), 500);
+      setTimeout(() => setIsRefreshing(false), 300);
     }
   };
 
-  const getActionBadge = (type: ActivityActionType) => {
-    switch (type) {
-      case 'create_record':
-        return {
-          icon: PlusCircle,
-          label: 'Created Record',
-          bg: 'bg-emerald-50 text-emerald-800 border-emerald-200',
-          iconColor: 'text-emerald-700',
-        };
-      case 'update_record':
-        return {
-          icon: Edit3,
-          label: 'Updated Record',
-          bg: 'bg-amber-50 text-amber-900 border-amber-200',
-          iconColor: 'text-amber-700',
-        };
-      case 'delete_record':
-        return {
-          icon: Trash2,
-          label: 'Deleted Record',
-          bg: 'bg-rose-50 text-rose-800 border-rose-200',
-          iconColor: 'text-rose-700',
-        };
-      case 'export':
-        return {
-          icon: FileSpreadsheet,
-          label: 'Exported Data',
-          bg: 'bg-teal-50 text-teal-800 border-teal-200',
-          iconColor: 'text-teal-700',
-        };
-      case 'import':
-        return {
-          icon: Upload,
-          label: 'Imported CSV',
-          bg: 'bg-indigo-50 text-indigo-800 border-indigo-200',
-          iconColor: 'text-indigo-700',
-        };
-      case 'manage_person':
-        return {
-          icon: UserCheck,
-          label: 'Personnel Profile',
-          bg: 'bg-blue-50 text-blue-800 border-blue-200',
-          iconColor: 'text-blue-700',
-        };
-      case 'manage_category':
-        return {
-          icon: Layers,
-          label: 'Category Setting',
-          bg: 'bg-purple-50 text-purple-800 border-purple-200',
-          iconColor: 'text-purple-700',
-        };
-      case 'manage_year':
-        return {
-          icon: Clock,
-          label: 'Year Benchmark',
-          bg: 'bg-amber-50 text-amber-800 border-amber-200',
-          iconColor: 'text-amber-700',
-        };
-      case 'navigation':
-        return {
-          icon: Compass,
-          label: 'Page View',
-          bg: 'bg-stone-100 text-stone-700 border-stone-200',
-          iconColor: 'text-stone-600',
-        };
-      case 'login':
-        return {
-          icon: LogIn,
-          label: 'Signed In',
-          bg: 'bg-sky-50 text-sky-800 border-sky-200',
-          iconColor: 'text-sky-700',
-        };
-      default:
-        return {
-          icon: History,
-          label: 'Activity',
-          bg: 'bg-stone-100 text-stone-700 border-stone-200',
-          iconColor: 'text-stone-600',
-        };
-    }
+  const toggleBucket = (key: string) => {
+    setCollapsedBuckets((prev) => ({ ...prev, [key]: !prev[key] }));
   };
+
+  const hasActiveFilters =
+    selectedVisitorId !== 'all' || selectedActionFilter !== 'all' || searchQuery.trim() !== '';
 
   return (
     <div
       id="visitor-history-modal"
-      className="fixed inset-0 z-50 overflow-y-auto bg-stone-950/75 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 md:p-6 animate-in fade-in duration-150"
+      onClick={onClose}
+      className="fixed inset-0 z-50 overflow-y-auto bg-stone-950/65 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5 animate-in fade-in duration-150"
     >
       <div
-        className="relative bg-[#fdfcf9] rounded-2xl w-full max-w-4xl shadow-2xl border border-[#c5a059]/40 flex flex-col max-h-[92vh] overflow-hidden text-stone-900 animate-in zoom-in-95 duration-200"
+        className="relative bg-[#f7f5f0] rounded-2xl w-full max-w-5xl shadow-2xl border border-stone-200 flex flex-col max-h-[90vh] overflow-hidden text-stone-900"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Modal Header */}
-        <div className="px-5 sm:px-7 py-4 bg-gradient-to-r from-white via-[#faf7f0] to-[#f4ebe0] text-[#071710] flex items-center justify-between border-b border-[#c5a059]/30 shrink-0">
-          <div className="flex items-center space-x-3.5 min-w-0">
-            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-[#c5a059] to-[#dfb76c] border border-[#f7e4b5] flex items-center justify-center shadow-xs shrink-0">
-              <History className="w-5 h-5 text-[#071710]" />
+        {/* Clean Header */}
+        <div className="px-5 sm:px-6 py-4 bg-white flex items-center justify-between border-b border-stone-200 shrink-0">
+          <div className="flex items-center space-x-3 min-w-0">
+            <div className="w-9 h-9 rounded-lg bg-[#0d281e] flex items-center justify-center shrink-0">
+              <History className="w-4.5 h-4.5 text-[#dfb76c]" />
             </div>
             <div className="min-w-0">
-              <div className="flex items-center space-x-2">
-                <h2 className="text-lg font-bold font-classic tracking-tight text-[#071710] truncate">
-                  Visitor & Activity Audit History
-                </h2>
-                <span className="hidden sm:inline-flex items-center space-x-1 text-[10px] font-mono text-[#8d6910] bg-[#c5a059]/15 border border-[#c5a059]/35 px-2 py-0.5 rounded-full">
-                  <Sparkles className="w-2.5 h-2.5" />
-                  <span>Real-time Audit Trail</span>
-                </span>
-              </div>
-              <p className="text-xs text-[#8d6910] truncate font-sans">
-                Track the last visitor to the platform and see the complete timeline of what they did.
+              <h2 className="text-base sm:text-lg font-bold font-classic text-stone-900 truncate">
+                Activity & Visitor History
+              </h2>
+              <p className="text-xs text-stone-500 truncate">
+                Track changes, imports, exports, and visits organized by day, week, or month
               </p>
             </div>
           </div>
 
-          <div className="flex items-center space-x-2 shrink-0">
+          <div className="flex items-center space-x-1.5 shrink-0">
             {onRefresh && (
               <button
+                type="button"
                 onClick={handleRefreshClick}
                 disabled={isRefreshing}
-                className="p-1.5 rounded-lg text-stone-500 hover:text-[#071710] hover:bg-[#071710]/5 transition-colors cursor-pointer"
-                title="Refresh audit history from Firestore"
+                className="p-2 rounded-lg text-stone-500 hover:text-stone-900 hover:bg-stone-100 transition-colors cursor-pointer"
+                title="Refresh history"
               >
-                <RefreshCw className={`w-4 h-4 ${isRefreshing ? 'animate-spin text-[#8d6910]' : ''}`} />
+                <RefreshCw className={`w-4 h-4 ${isRefreshing ? 'animate-spin text-[#0d281e]' : ''}`} />
               </button>
             )}
             <button
+              type="button"
               onClick={onClose}
-              className="p-1.5 rounded-lg text-stone-500 hover:text-[#071710] hover:bg-[#071710]/5 transition-colors cursor-pointer"
-              title="Close modal"
+              className="p-2 rounded-lg text-stone-500 hover:text-stone-900 hover:bg-stone-100 transition-colors cursor-pointer"
+              title="Close"
             >
-              <X className="w-5 h-5" />
+              <X className="w-4.5 h-4.5" />
             </button>
           </div>
         </div>
 
-        {/* Scrollable Content Body */}
-        <div className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-5 bg-[#faf8f2]">
-          
-          {/* ========================================================================= */}
-          {/* SPOTLIGHT: THE LAST / MOST RECENT VISITOR CARD                            */}
-          {/* ========================================================================= */}
-          {lastVisitor ? (
+        {/* Period Quick Summary & Controls */}
+        <div className="px-5 sm:px-6 py-3.5 bg-white border-b border-stone-200 space-y-3 shrink-0">
+          {/* Row 1: Interactive Day / Week / Month Summary Cards + View Switcher */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-center">
+            {/* Clickable Per Day / Per Week / Per Month Selector Cards */}
             <div
-              id="last-visitor-spotlight-card"
-              className="bg-white rounded-2xl p-4 sm:p-5 border-2 border-[#c5a059]/70 shadow-md relative overflow-hidden bg-gradient-to-br from-white via-[#fcfaf4] to-[#f6f0df]"
+              className="lg:col-span-7 grid grid-cols-3 gap-2"
+              role="group"
+              aria-label="Sort and group history by day, week, or month"
             >
-              {/* Corner Watermark Badge */}
-              <div className="absolute top-0 right-0 bg-gradient-to-l from-[#c5a059] to-[#dfb76c] text-[#071710] font-bold text-[10px] uppercase font-mono px-3 py-1 rounded-bl-xl shadow-xs flex items-center space-x-1">
-                <UserCheck className="w-3 h-3" />
-                <span>Last Visitor to Platform</span>
-              </div>
-
-              <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-                {/* Visitor Profile Info */}
-                <div className="flex items-center space-x-3.5 min-w-0">
-                  <div className="relative shrink-0">
-                    {lastVisitor.avatarUrl ? (
-                      <img
-                        src={lastVisitor.avatarUrl}
-                        alt={lastVisitor.userName}
-                        className="w-13 h-13 rounded-full object-cover border-2 border-[#c5a059] shadow-sm"
-                      />
-                    ) : (
-                      <div className="w-13 h-13 rounded-full bg-gradient-to-br from-[#0d281e] via-[#143c2c] to-[#091b14] text-[#dfb76c] border-2 border-[#c5a059] flex items-center justify-center font-bold text-base font-classic shadow-sm">
-                        {lastVisitor.userName
-                          .split(' ')
-                          .map((n) => n[0])
-                          .join('')
-                          .slice(0, 2)
-                          .toUpperCase()}
-                      </div>
-                    )}
-                    <span className="absolute bottom-0 right-0 w-3.5 h-3.5 rounded-full bg-emerald-500 border-2 border-white" />
-                  </div>
-
-                  <div className="min-w-0 space-y-1">
-                    <div className="flex items-center space-x-2 flex-wrap gap-1">
-                      <h3 className="text-base font-bold text-[#071710] font-classic tracking-tight">
-                        {lastVisitor.userName}
-                      </h3>
-                      {lastVisitor.userRole.includes('Super Admin') ? (
-                        <span className="inline-flex items-center space-x-1 text-[10px] font-semibold text-emerald-800 bg-emerald-100/80 border border-emerald-300 px-2 py-0.5 rounded-full">
-                          <ShieldCheck className="w-3 h-3 text-emerald-700" />
-                          <span>HR Super Admin</span>
-                        </span>
-                      ) : (
-                        <span className="inline-flex items-center space-x-1 text-[10px] font-semibold text-sky-800 bg-sky-100/80 border border-sky-300 px-2 py-0.5 rounded-full">
-                          <Eye className="w-3 h-3 text-sky-700" />
-                          <span>Viewer (Read-Only)</span>
-                        </span>
-                      )}
-                    </div>
-
-                    <p className="text-xs text-stone-600 font-mono truncate">{lastVisitor.userEmail}</p>
-
-                    <div className="flex items-center space-x-3 text-[11px] text-stone-500 flex-wrap gap-y-1 pt-0.5">
-                      <span className="inline-flex items-center space-x-1 text-[#0d281e] font-medium">
-                        <Clock className="w-3.5 h-3.5 text-[#c5a059]" />
-                        <span>Visited: <strong>{formatRelativeTime(lastVisitor.visitedAt)}</strong></span>
-                      </span>
-                      <span>•</span>
-                      <span className="text-stone-600">
-                        {formatFullTimestamp(lastVisitor.visitedAt)}
-                      </span>
-                      {lastVisitor.deviceInfo && (
-                        <>
-                          <span>•</span>
-                          <span className="inline-flex items-center space-x-1 text-stone-600">
-                            <Laptop className="w-3 h-3 text-stone-400" />
-                            <span>{lastVisitor.deviceInfo}</span>
-                          </span>
-                        </>
-                      )}
-                    </div>
-                  </div>
-                </div>
-
-                {/* Right: Quick Action Filter Button */}
-                <div className="flex items-center sm:flex-col items-end gap-2 w-full sm:w-auto shrink-0 pt-2 sm:pt-0 border-t sm:border-t-0 border-[#c5a059]/20">
-                  <div className="text-left sm:text-right">
-                    <span className="text-[11px] text-stone-500 block">Actions Recorded:</span>
-                    <span className="text-base font-bold text-[#0d281e] font-mono">
-                      {lastVisitorActivitiesCount} actions
-                    </span>
-                  </div>
-
+              {(
+                [
+                  {
+                    id: 'day',
+                    title: 'Per Day',
+                    count: periodCounts.today,
+                    caption: periodCounts.todayLabel,
+                  },
+                  {
+                    id: 'week',
+                    title: 'Per Week',
+                    count: periodCounts.thisWeek,
+                    caption: periodCounts.weekLabel,
+                  },
+                  {
+                    id: 'month',
+                    title: 'Per Month',
+                    count: periodCounts.thisMonth,
+                    caption: periodCounts.monthLabel,
+                  },
+                ] as const
+              ).map((item) => {
+                const isActive = groupBy === item.id;
+                return (
                   <button
+                    key={item.id}
+                    type="button"
                     onClick={() => {
-                      setSelectedVisitorId(
-                        selectedVisitorId === lastVisitor.id ? 'all' : lastVisitor.id
-                      );
-                      setActiveTab('timeline');
+                      setGroupBy(item.id);
+                      setCollapsedBuckets({});
                     }}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer shadow-xs flex items-center space-x-1.5 ${
-                      selectedVisitorId === lastVisitor.id
-                        ? 'bg-[#0d281e] text-[#dfb76c] border border-[#dfb76c]'
-                        : 'bg-white hover:bg-[#faf7ed] text-[#0d281e] border border-[#c5a059]/70 hover:border-[#c5a059]'
+                    className={`px-3 py-2 rounded-xl border text-left transition-all cursor-pointer flex items-center justify-between gap-2 ${
+                      isActive
+                        ? 'bg-[#0d281e] border-[#0d281e] text-white shadow-xs'
+                        : 'bg-stone-50 hover:bg-stone-100 border-stone-200 text-stone-800'
                     }`}
                   >
-                    <span>
-                      {selectedVisitorId === lastVisitor.id
-                        ? 'Showing This Visitor'
-                        : "Filter to Last Visitor's Actions"}
+                    <div className="min-w-0">
+                      <div
+                        className={`text-xs font-bold whitespace-nowrap ${
+                          isActive ? 'text-[#dfb76c]' : 'text-stone-900'
+                        }`}
+                      >
+                        {item.title}
+                      </div>
+                      <div
+                        className={`text-[10.5px] font-mono font-semibold whitespace-nowrap ${
+                          isActive ? 'text-amber-100' : 'text-[#8d6910]'
+                        }`}
+                      >
+                        {item.caption}
+                      </div>
+                    </div>
+                    <span
+                      className={`text-base font-bold font-mono tabular-nums shrink-0 ${
+                        isActive ? 'text-white' : 'text-[#0d281e]'
+                      }`}
+                    >
+                      {item.count}
                     </span>
-                    {selectedVisitorId === lastVisitor.id && (
-                      <CheckCircle2 className="w-3.5 h-3.5 text-[#dfb76c]" />
-                    )}
                   </button>
-                </div>
-              </div>
+                );
+              })}
             </div>
-          ) : null}
 
-          {/* ========================================================================= */}
-          {/* NAVIGATION TABS & FILTER BAR                                              */}
-          {/* ========================================================================= */}
-          <div className="space-y-3">
-            <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
-              {/* Tab Selector */}
-              <div className="flex items-center space-x-1 bg-stone-200/70 p-1 rounded-xl">
+            {/* Right Controls: Activity vs Visitors + Chronological Order */}
+            <div className="lg:col-span-5 flex items-center justify-between lg:justify-end gap-2 flex-wrap">
+              <div className="flex items-center bg-stone-100 p-1 rounded-lg">
                 <button
+                  type="button"
                   onClick={() => setActiveTab('timeline')}
-                  className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer flex items-center space-x-1.5 ${
+                  className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                     activeTab === 'timeline'
-                      ? 'bg-white text-[#0d281e] shadow-xs'
+                      ? 'bg-white text-[#0d281e] shadow-2xs'
                       : 'text-stone-600 hover:text-stone-900'
                   }`}
                 >
-                  <History className="w-3.5 h-3.5 text-[#c5a059]" />
-                  <span>Action Timeline ({filteredActivities.length})</span>
+                  Actions ({filteredActivities.length})
                 </button>
                 <button
+                  type="button"
                   onClick={() => setActiveTab('visitors')}
-                  className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer flex items-center space-x-1.5 ${
+                  className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                     activeTab === 'visitors'
-                      ? 'bg-white text-[#0d281e] shadow-xs'
+                      ? 'bg-white text-[#0d281e] shadow-2xs'
                       : 'text-stone-600 hover:text-stone-900'
                   }`}
                 >
-                  <UserCheck className="w-3.5 h-3.5 text-[#c5a059]" />
-                  <span>Visitors Log ({visitors.length})</span>
+                  Visitors ({filteredVisitors.length})
                 </button>
               </div>
 
-              {/* Search Box */}
-              <div className="relative flex-1 max-w-xs">
-                <Search className="w-3.5 h-3.5 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  placeholder="Search activities or visitor..."
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  className="w-full pl-9 pr-3 py-1.5 text-xs bg-white rounded-xl border border-stone-300 focus:border-[#c5a059] focus:outline-hidden shadow-2xs"
-                />
-                {searchQuery && (
-                  <button
-                    onClick={() => setSearchQuery('')}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-stone-400 hover:text-stone-600 p-0.5"
-                  >
-                    <X className="w-3 h-3" />
-                  </button>
-                )}
-              </div>
+              <button
+                type="button"
+                onClick={() => setSortOrder((prev) => (prev === 'newest' ? 'oldest' : 'newest'))}
+                className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-lg border border-stone-200 bg-white hover:bg-stone-50 text-xs font-medium text-stone-700 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                title="Toggle chronological order"
+              >
+                <ArrowUpDown className="w-3.5 h-3.5 text-stone-500" />
+                <span>{sortOrder === 'newest' ? 'Newest first' : 'Oldest first'}</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Row 2: Search + Quick Action Category Tabs + User Filter */}
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative flex-1 min-w-[200px]">
+              <Search className="w-3.5 h-3.5 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                placeholder="Search user, action, or record..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                className="w-full pl-8 pr-7 py-1.5 text-xs bg-stone-50 rounded-lg border border-stone-200 focus:bg-white focus:border-[#0d281e] focus:outline-hidden"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-stone-400 hover:text-stone-700 p-0.5 cursor-pointer"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              )}
             </div>
 
-            {/* Sub-Filters: Visitor Selector & Action Category */}
             {activeTab === 'timeline' && (
-              <div className="flex flex-wrap items-center gap-2 pt-1 text-xs">
-                <span className="text-[11px] font-semibold text-stone-500 uppercase tracking-wider flex items-center space-x-1">
-                  <Filter className="w-3 h-3 text-[#c5a059]" />
-                  <span>Filter:</span>
-                </span>
+              <>
+                <select
+                  value={selectedActionFilter}
+                  onChange={(e) => setSelectedActionFilter(e.target.value)}
+                  className="px-2.5 py-1.5 rounded-lg bg-white border border-stone-200 text-stone-800 text-xs font-medium focus:border-[#0d281e] focus:outline-hidden cursor-pointer"
+                  aria-label="Filter by action category"
+                >
+                  <option value="all">All action types</option>
+                  <option value="edits">Edits & updates</option>
+                  <option value="exports_imports">Imports & exports</option>
+                  <option value="navigation">Page views</option>
+                  <option value="auth">Sign-ins</option>
+                </select>
 
-                {/* Filter by Visitor */}
                 <select
                   value={selectedVisitorId}
                   onChange={(e) => setSelectedVisitorId(e.target.value)}
-                  className="px-2.5 py-1 rounded-lg bg-white border border-stone-300 text-stone-800 text-xs font-medium focus:border-[#c5a059] focus:outline-hidden shadow-2xs cursor-pointer"
+                  className="px-2.5 py-1.5 rounded-lg bg-white border border-stone-200 text-stone-800 text-xs font-medium focus:border-[#0d281e] focus:outline-hidden cursor-pointer max-w-[200px]"
+                  aria-label="Filter by user"
                 >
-                  <option value="all">All Visitors ({activities.length} total actions)</option>
-                  {visitors.map((v, i) => (
+                  <option value="all">All users</option>
+                  {sortedVisitors.map((v) => (
                     <option key={v.id} value={v.id}>
-                      {i === 0 ? '★ ' : ''}
-                      {v.userName} ({v.userEmail}) • {formatRelativeTime(v.visitedAt)}
+                      {v.userName} · {formatRelativeTime(v.visitedAt)}
                     </option>
                   ))}
                 </select>
+              </>
+            )}
 
-                {/* Action Type Filter Pills */}
-                {[
-                  { id: 'all', label: 'All Actions' },
-                  { id: 'edits', label: 'Record & Directory Edits' },
-                  { id: 'exports_imports', label: 'Exports & Imports' },
-                  { id: 'navigation', label: 'Page Views' },
-                  { id: 'auth', label: 'Logins' },
-                ].map((cat) => (
-                  <button
-                    key={cat.id}
-                    onClick={() => setSelectedActionFilter(cat.id)}
-                    className={`px-2.5 py-1 rounded-lg text-xs font-medium transition-all cursor-pointer ${
-                      selectedActionFilter === cat.id
-                        ? 'bg-[#0d281e] text-[#dfb76c] font-semibold shadow-2xs'
-                        : 'bg-white hover:bg-stone-100 text-stone-700 border border-stone-200'
-                    }`}
-                  >
-                    {cat.label}
-                  </button>
-                ))}
-
-                {(selectedVisitorId !== 'all' || selectedActionFilter !== 'all' || searchQuery) && (
-                  <button
-                    onClick={() => {
-                      setSelectedVisitorId('all');
-                      setSelectedActionFilter('all');
-                      setSearchQuery('');
-                    }}
-                    className="text-[11px] text-rose-600 hover:text-rose-800 font-medium underline cursor-pointer ml-auto"
-                  >
-                    Clear Filters
-                  </button>
-                )}
-              </div>
+            {hasActiveFilters && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedVisitorId('all');
+                  setSelectedActionFilter('all');
+                  setSearchQuery('');
+                }}
+                className="text-xs text-stone-600 hover:text-stone-900 underline px-1.5 py-1 cursor-pointer whitespace-nowrap shrink-0"
+              >
+                Reset filters
+              </button>
             )}
           </div>
+        </div>
 
-          {/* ========================================================================= */}
-          {/* TAB 1: ACTIVITY TIMELINE (WHAT THE LAST VISITOR / VISITORS DID)           */}
-          {/* ========================================================================= */}
-          {activeTab === 'timeline' && (
-            <div className="space-y-3">
-              <div className="flex items-center justify-between text-xs text-stone-500 px-1">
-                <span className="font-semibold text-stone-700">
-                  Showing {filteredActivities.length} Action{filteredActivities.length === 1 ? '' : 's'}
-                  {selectedVisitorId !== 'all' && lastVisitor && selectedVisitorId === lastVisitor.id && (
-                    <span className="text-[#0d281e] font-bold"> for Last Visitor ({lastVisitor.userName})</span>
-                  )}
-                </span>
-                <span className="text-[11px]">Chronological (Newest first)</span>
+        {/* Scrollable Content */}
+        <div className="flex-1 overflow-y-auto px-5 sm:px-6 py-4 space-y-4">
+          {/* Compact Most Recent Visitor Strip */}
+          {lastVisitor && (
+            <div className="bg-white rounded-xl px-4 py-2.5 border border-stone-200 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center space-x-3 min-w-0">
+                <div className="w-7 h-7 rounded-full bg-[#0d281e] text-[#dfb76c] flex items-center justify-center font-bold text-[11px] font-classic shrink-0">
+                  {getInitials(lastVisitor.userName)}
+                </div>
+                <div className="text-xs text-stone-700 truncate">
+                  <span className="text-stone-500">Latest visitor: </span>
+                  <strong className="font-semibold text-stone-900">{lastVisitor.userName}</strong>
+                  <span className="text-stone-400 mx-1.5">·</span>
+                  <span className="text-stone-500">
+                    {lastVisitor.userRole.includes('Super Admin') ? 'Admin' : 'Viewer'}
+                  </span>
+                  <span className="text-stone-400 mx-1.5">·</span>
+                  <span className="inline-block bg-[#fbf5e6] border border-[#c5a059]/45 text-[#0d281e] font-mono font-semibold text-[11px] px-2 py-0.5 rounded-md">
+                    {formatFullTimestamp(lastVisitor.visitedAt)} · {formatRelativeTime(lastVisitor.visitedAt)}
+                  </span>
+                </div>
               </div>
 
-              {filteredActivities.length === 0 ? (
-                <div className="bg-white rounded-2xl p-10 text-center border border-stone-200 space-y-2">
-                  <History className="w-10 h-10 text-stone-300 mx-auto" />
-                  <p className="text-sm font-semibold text-stone-700">No activities match your filter</p>
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedVisitorId(
+                    selectedVisitorId === lastVisitor.id ? 'all' : lastVisitor.id
+                  );
+                  setActiveTab('timeline');
+                }}
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                  selectedVisitorId === lastVisitor.id
+                    ? 'bg-[#0d281e] text-[#dfb76c]'
+                    : 'bg-stone-100 hover:bg-stone-200 text-stone-800'
+                }`}
+              >
+                {selectedVisitorId === lastVisitor.id ? 'Showing latest visitor' : 'Show their actions'}
+              </button>
+            </div>
+          )}
+
+          {/* TAB 1: ORGANIZED PERIOD-GROUPED ACTIVITY TIMELINE */}
+          {activeTab === 'timeline' && (
+            <div className="space-y-4">
+              {groupedActivities.length === 0 ? (
+                <div className="bg-white rounded-xl p-10 text-center border border-stone-200 space-y-2">
+                  <History className="w-8 h-8 text-stone-300 mx-auto" />
+                  <p className="text-sm font-semibold text-stone-700">No matching activity</p>
                   <p className="text-xs text-stone-500">
-                    Try clearing filters or search to view the complete history of actions.
+                    Adjust your search or filters to view recorded history.
                   </p>
                 </div>
               ) : (
-                <div className="space-y-2.5">
-                  {filteredActivities.map((act) => {
-                    const badge = getActionBadge(act.actionType);
-                    const ActionIcon = badge.icon;
-                    const isFromLastVisitor = lastVisitor && act.userEmail === lastVisitor.userEmail;
+                groupedActivities.map((bucket) => {
+                  const isCollapsed = Boolean(collapsedBuckets[bucket.key]);
+                  const uniqueUsersCount = new Set(bucket.items.map((i) => i.userEmail)).size;
 
-                    return (
-                      <div
-                        key={act.id}
-                        className={`bg-white rounded-xl p-3.5 sm:p-4 border transition-all hover:shadow-sm ${
-                          isFromLastVisitor
-                            ? 'border-[#c5a059]/40 hover:border-[#c5a059]'
-                            : 'border-stone-200 hover:border-stone-300'
-                        }`}
+                  return (
+                    <section
+                      key={bucket.key}
+                      className="bg-white rounded-xl border border-stone-200 overflow-hidden"
+                    >
+                      {/* Highlighted Date / Period Header */}
+                      <button
+                        type="button"
+                        onClick={() => toggleBucket(bucket.key)}
+                        className="w-full px-4 py-2.5 bg-[#f7eed8] hover:bg-[#f2e5c5] border-b border-[#c5a059]/45 flex items-center justify-between gap-3 text-left transition-colors cursor-pointer"
                       >
-                        <div className="flex items-start space-x-3.5">
-                          {/* Action Icon Badge */}
-                          <div
-                            className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 border ${badge.bg}`}
-                            title={badge.label}
-                          >
-                            <ActionIcon className={`w-4 h-4 ${badge.iconColor}`} />
-                          </div>
-
-                          {/* Action Body */}
-                          <div className="flex-1 min-w-0 space-y-1">
-                            <div className="flex items-center justify-between gap-2 flex-wrap">
-                              <h4 className="text-xs sm:text-sm font-bold text-slate-900 tracking-tight">
-                                {act.actionTitle}
-                              </h4>
-                              <div className="flex items-center space-x-1.5 text-[11px] text-stone-500 shrink-0">
-                                <Clock className="w-3 h-3 text-[#c5a059]" />
-                                <span className="font-semibold text-stone-700">
-                                  {formatRelativeTime(act.timestamp)}
-                                </span>
-                                <span className="hidden sm:inline font-mono">
-                                  ({formatFullTimestamp(act.timestamp)})
-                                </span>
-                              </div>
-                            </div>
-
-                            <p className="text-xs text-stone-700 leading-relaxed font-sans">
-                              {act.actionDetails}
-                            </p>
-
-                            {/* Metadata Pills */}
-                            <div className="flex items-center space-x-2 pt-1 flex-wrap gap-y-1">
-                              {/* Performed By Pill */}
-                              <span className="inline-flex items-center space-x-1 text-[10.5px] font-medium text-stone-700 bg-stone-100 px-2 py-0.5 rounded-md border border-stone-200">
-                                <UserCheck className="w-3 h-3 text-stone-500" />
-                                <span>{act.userName}</span>
-                                {act.userRole.includes('Super Admin') ? (
-                                  <span className="text-[9.5px] text-emerald-700 font-bold ml-1">
-                                    [Admin]
-                                  </span>
-                                ) : (
-                                  <span className="text-[9.5px] text-sky-700 font-medium ml-1">
-                                    [Viewer]
-                                  </span>
-                                )}
-                              </span>
-
-                              {/* Target Entity Pill */}
-                              {act.targetEntity && (
-                                <span className="inline-flex items-center text-[10.5px] font-mono text-[#0d281e] bg-[#f4ece1] px-2 py-0.5 rounded-md border border-[#c5a059]/30">
-                                  {act.targetEntity}
-                                </span>
-                              )}
-
-                              {/* Action Category Badge */}
-                              <span
-                                className={`text-[10px] font-semibold px-2 py-0.2 rounded border ${badge.bg}`}
-                              >
-                                {badge.label}
-                              </span>
-
-                              {isFromLastVisitor && (
-                                <span className="text-[10px] font-bold text-[#8d6910] bg-amber-50 px-1.5 py-0.2 rounded border border-amber-200">
-                                  Last Visitor
-                                </span>
-                              )}
-                            </div>
-                          </div>
+                        <div className="flex items-center space-x-2.5 min-w-0">
+                          {isCollapsed ? (
+                            <ChevronRight className="w-4 h-4 text-[#7a5a0d] shrink-0" />
+                          ) : (
+                            <ChevronDown className="w-4 h-4 text-[#7a5a0d] shrink-0" />
+                          )}
+                          <span className="w-6 h-6 rounded-md bg-[#0d281e] text-[#dfb76c] flex items-center justify-center shrink-0">
+                            <Calendar className="w-3.5 h-3.5" />
+                          </span>
+                          <span className="text-xs sm:text-sm font-bold text-[#071710] font-mono tracking-tight truncate">
+                            {bucket.label}
+                          </span>
+                          {bucket.sublabel && (
+                            <span className="text-xs font-semibold text-[#7a5a0d] truncate hidden sm:inline">
+                              · {bucket.sublabel}
+                            </span>
+                          )}
                         </div>
-                      </div>
-                    );
-                  })}
-                </div>
+
+                        <div className="flex items-center space-x-2 text-[11px] font-mono tabular-nums text-[#0d281e] font-semibold shrink-0">
+                          <span>
+                            {bucket.items.length} {bucket.items.length === 1 ? 'action' : 'actions'}
+                          </span>
+                          <span className="text-[#c5a059]">·</span>
+                          <span>
+                            {uniqueUsersCount} {uniqueUsersCount === 1 ? 'user' : 'users'}
+                          </span>
+                        </div>
+                      </button>
+
+                      {/* Clean Columnar Rows */}
+                      {!isCollapsed && (
+                        <div className="divide-y divide-stone-100">
+                          {bucket.items.map((act) => {
+                            const visual = getActionVisual(act.actionType);
+                            const ActionIcon = visual.icon;
+                            const timeCol = formatTimeColumn(act.timestamp);
+
+                            return (
+                              <div
+                                key={act.id}
+                                className="px-4 py-3 hover:bg-stone-50/75 transition-colors grid grid-cols-1 md:grid-cols-12 gap-2.5 md:gap-4 items-center"
+                              >
+                                {/* Column 1: Who */}
+                                <div className="md:col-span-3 flex items-center space-x-2.5 min-w-0">
+                                  <div className="w-7 h-7 rounded-full bg-stone-100 text-[#0d281e] border border-stone-200 flex items-center justify-center font-bold text-[10px] shrink-0">
+                                    {getInitials(act.userName)}
+                                  </div>
+                                  <div className="min-w-0">
+                                    <div className="text-xs font-semibold text-stone-900 truncate">
+                                      {act.userName}
+                                    </div>
+                                    <div className="text-[10.5px] text-stone-500 truncate">
+                                      {act.userRole.includes('Super Admin') ? 'Admin' : 'Viewer'}
+                                    </div>
+                                  </div>
+                                </div>
+
+                                {/* Column 2: What Happened */}
+                                <div className="md:col-span-6 flex items-start space-x-2.5 min-w-0">
+                                  <div
+                                    className={`w-7 h-7 rounded-lg border flex items-center justify-center shrink-0 mt-0.5 ${visual.iconBox}`}
+                                  >
+                                    <ActionIcon className={`w-3.5 h-3.5 ${visual.iconColor}`} />
+                                  </div>
+                                  <div className="min-w-0 space-y-0.5">
+                                    <div className="flex items-baseline flex-wrap gap-x-2">
+                                      <span className={`text-[11px] font-semibold ${visual.labelColor}`}>
+                                        {visual.label}
+                                      </span>
+                                      {act.targetEntity && (
+                                        <span className="text-[11px] text-stone-500 truncate max-w-[240px]">
+                                          · {act.targetEntity}
+                                        </span>
+                                      )}
+                                    </div>
+                                    <p className="text-xs font-semibold text-stone-900 leading-snug">
+                                      {act.actionTitle}
+                                    </p>
+                                    <p className="text-[11.5px] text-stone-600 leading-relaxed">
+                                      {act.actionDetails}
+                                    </p>
+                                  </div>
+                                </div>
+
+                                {/* Column 3: Highlighted Date & Time */}
+                                <div className="md:col-span-3 flex md:justify-end pl-9 md:pl-0">
+                                  <div className="bg-[#fbf5e6] border border-[#c5a059]/45 rounded-lg px-2.5 py-1.5 text-left md:text-right font-mono tabular-nums">
+                                    <div className="text-[11.5px] font-bold text-[#071710] whitespace-nowrap">
+                                      {timeCol.date}
+                                    </div>
+                                    <div className="text-[10.5px] font-medium text-[#7a5a0d] whitespace-nowrap">
+                                      {timeCol.time} · {timeCol.relative}
+                                    </div>
+                                  </div>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </section>
+                  );
+                })
               )}
             </div>
           )}
 
-          {/* ========================================================================= */}
-          {/* TAB 2: VISITORS DIRECTORY (SUMMARY OF ALL VISITOR SESSIONS)               */}
-          {/* ========================================================================= */}
+          {/* TAB 2: ORGANIZED PERIOD-GROUPED VISITORS LOG */}
           {activeTab === 'visitors' && (
-            <div className="space-y-3">
-              <div className="text-xs text-stone-500 px-1">
-                <span>Recent platform visitors and active sessions</span>
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-                {visitors.map((visitor, idx) => {
-                  const isLatest = idx === 0;
-                  const visitorActs = activities.filter(
-                    (a) => a.visitorId === visitor.id || a.userEmail === visitor.userEmail
-                  );
+            <div className="space-y-4">
+              {groupedVisitors.length === 0 ? (
+                <div className="bg-white rounded-xl p-10 text-center border border-stone-200 space-y-2">
+                  <UserCheck className="w-8 h-8 text-stone-300 mx-auto" />
+                  <p className="text-sm font-semibold text-stone-700">No visitor sessions found</p>
+                  <p className="text-xs text-stone-500">
+                    Try clearing your search filter to see all recorded visits.
+                  </p>
+                </div>
+              ) : (
+                groupedVisitors.map((bucket) => {
+                  const isCollapsed = Boolean(collapsedBuckets[bucket.key]);
 
                   return (
-                    <div
-                      key={visitor.id}
-                      className={`bg-white rounded-xl p-4 border transition-all space-y-3 ${
-                        isLatest
-                          ? 'border-[#c5a059] ring-2 ring-[#c5a059]/20 shadow-sm'
-                          : 'border-stone-200 hover:border-stone-300'
-                      }`}
+                    <section
+                      key={bucket.key}
+                      className="bg-white rounded-xl border border-stone-200 overflow-hidden"
                     >
-                      <div className="flex items-start justify-between gap-3">
-                        <div className="flex items-center space-x-3 min-w-0">
-                          <div className="w-10 h-10 rounded-full bg-[#0d281e] text-[#dfb76c] border border-[#c5a059] flex items-center justify-center font-bold text-xs font-classic shrink-0">
-                            {visitor.userName
-                              .split(' ')
-                              .map((n) => n[0])
-                              .join('')
-                              .slice(0, 2)
-                              .toUpperCase()}
-                          </div>
-                          <div className="min-w-0">
-                            <div className="flex items-center space-x-1.5">
-                              <h4 className="text-xs font-bold text-slate-900 truncate font-classic">
-                                {visitor.userName}
-                              </h4>
-                              {isLatest && (
-                                <span className="text-[9.5px] font-bold bg-[#c5a059] text-[#071710] px-1.5 py-0.2 rounded font-mono">
-                                  LAST VISITOR
-                                </span>
-                              )}
-                            </div>
-                            <p className="text-[11px] text-stone-500 font-mono truncate">{visitor.userEmail}</p>
-                          </div>
-                        </div>
-
-                        <span
-                          className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border ${
-                            visitor.userRole.includes('Super Admin')
-                              ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                              : 'bg-sky-50 text-sky-800 border-sky-200'
-                          }`}
-                        >
-                          {visitor.userRole.includes('Super Admin') ? 'Super Admin' : 'Viewer'}
-                        </span>
-                      </div>
-
-                      {/* Timestamps & Device Info */}
-                      <div className="text-[11px] space-y-1 bg-stone-50 rounded-lg p-2.5 border border-stone-200/60 font-sans text-stone-600">
-                        <div className="flex items-center justify-between">
-                          <span className="text-stone-500">Visit Time:</span>
-                          <span className="font-semibold text-stone-800">
-                            {formatRelativeTime(visitor.visitedAt)} ({formatFullTimestamp(visitor.visitedAt)})
-                          </span>
-                        </div>
-                        <div className="flex items-center justify-between">
-                          <span className="text-stone-500">Actions Performed:</span>
-                          <span className="font-bold text-[#0d281e] font-mono">
-                            {visitorActs.length || visitor.actionsCount} actions
-                          </span>
-                        </div>
-                        {visitor.deviceInfo && (
-                          <div className="flex items-center justify-between">
-                            <span className="text-stone-500">Device/Browser:</span>
-                            <span className="text-stone-700 font-mono text-[10px]">{visitor.deviceInfo}</span>
-                          </div>
-                        )}
-                      </div>
-
-                      {/* View Action History Button */}
                       <button
-                        onClick={() => {
-                          setSelectedVisitorId(visitor.id);
-                          setActiveTab('timeline');
-                        }}
-                        className="w-full py-1.5 px-3 rounded-lg bg-[#faf8f2] hover:bg-[#f3edd9] text-[#0d281e] border border-[#c5a059]/50 font-semibold text-xs transition-colors cursor-pointer flex items-center justify-center space-x-1"
+                        type="button"
+                        onClick={() => toggleBucket(bucket.key)}
+                        className="w-full px-4 py-2.5 bg-[#f7eed8] hover:bg-[#f2e5c5] border-b border-[#c5a059]/45 flex items-center justify-between gap-3 text-left transition-colors cursor-pointer"
                       >
-                        <History className="w-3.5 h-3.5 text-[#c5a059]" />
-                        <span>View All {visitorActs.length} Actions</span>
+                        <div className="flex items-center space-x-2.5 min-w-0">
+                          {isCollapsed ? (
+                            <ChevronRight className="w-4 h-4 text-[#7a5a0d] shrink-0" />
+                          ) : (
+                            <ChevronDown className="w-4 h-4 text-[#7a5a0d] shrink-0" />
+                          )}
+                          <span className="w-6 h-6 rounded-md bg-[#0d281e] text-[#dfb76c] flex items-center justify-center shrink-0">
+                            <Calendar className="w-3.5 h-3.5" />
+                          </span>
+                          <span className="text-xs sm:text-sm font-bold text-[#071710] font-mono tracking-tight truncate">
+                            {bucket.label}
+                          </span>
+                          {bucket.sublabel && (
+                            <span className="text-xs font-semibold text-[#7a5a0d] truncate hidden sm:inline">
+                              · {bucket.sublabel}
+                            </span>
+                          )}
+                        </div>
+
+                        <span className="text-[11px] font-mono tabular-nums font-semibold text-[#0d281e] shrink-0">
+                          {bucket.items.length} {bucket.items.length === 1 ? 'visit' : 'visits'}
+                        </span>
                       </button>
-                    </div>
+
+                      {!isCollapsed && (
+                        <div className="divide-y divide-stone-100">
+                          {bucket.items.map((visitor) => {
+                            const visitorActsCount = activities.filter(
+                              (a) => a.visitorId === visitor.id || a.userEmail === visitor.userEmail
+                            ).length;
+                            const timeCol = formatTimeColumn(visitor.visitedAt);
+
+                            return (
+                              <div
+                                key={visitor.id}
+                                className="px-4 py-3 hover:bg-stone-50/75 transition-colors flex flex-wrap items-center justify-between gap-3"
+                              >
+                                <div className="flex items-center space-x-3 min-w-0">
+                                  <div className="w-8 h-8 rounded-full bg-[#0d281e] text-[#dfb76c] flex items-center justify-center font-bold text-xs font-classic shrink-0">
+                                    {getInitials(visitor.userName)}
+                                  </div>
+                                  <div className="min-w-0">
+                                    <div className="text-xs sm:text-[13px] font-semibold text-stone-900 truncate">
+                                      {visitor.userName}
+                                    </div>
+                                    <div className="text-[11px] text-stone-500 flex items-center flex-wrap gap-x-1.5">
+                                      <span className="font-mono truncate">{visitor.userEmail}</span>
+                                      <span aria-hidden="true">·</span>
+                                      <span>
+                                        {visitor.userRole.includes('Super Admin') ? 'Admin' : 'Viewer'}
+                                      </span>
+                                      {visitor.deviceInfo && (
+                                        <>
+                                          <span aria-hidden="true">·</span>
+                                          <span>{visitor.deviceInfo}</span>
+                                        </>
+                                      )}
+                                    </div>
+                                  </div>
+                                </div>
+
+                                <div className="flex items-center space-x-3 shrink-0">
+                                  <div className="bg-[#fbf5e6] border border-[#c5a059]/45 rounded-lg px-2.5 py-1 text-right font-mono tabular-nums">
+                                    <div className="text-[11.5px] font-bold text-[#071710] whitespace-nowrap">
+                                      {timeCol.date}
+                                    </div>
+                                    <div className="text-[10.5px] font-medium text-[#7a5a0d] whitespace-nowrap">
+                                      {timeCol.time} · {visitorActsCount || visitor.actionsCount} actions
+                                    </div>
+                                  </div>
+
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setSelectedVisitorId(visitor.id);
+                                      setActiveTab('timeline');
+                                    }}
+                                    className="px-3 py-1.5 rounded-lg border border-stone-200 bg-white hover:bg-stone-100 text-xs font-medium text-stone-800 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                                  >
+                                    View Actions
+                                  </button>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </section>
                   );
-                })}
-              </div>
+                })
+              )}
             </div>
           )}
         </div>
 
-        {/* Modal Footer */}
-        <div className="px-5 sm:px-7 py-3.5 bg-white border-t border-[#c5a059]/30 flex flex-col sm:flex-row items-center justify-between gap-3 shrink-0">
-          <div className="flex items-center space-x-2 text-xs text-stone-500">
-            <AtiLogo size="xs" />
-            <span>ATI • DA Official Employee Learning & Development Audit Trail</span>
-          </div>
+        {/* Minimal Footer */}
+        <div className="px-5 sm:px-6 py-3 bg-white border-t border-stone-200 flex items-center justify-between gap-3 shrink-0">
+          <span className="text-xs text-stone-500 tabular-nums">
+            {activeTab === 'timeline'
+              ? `${filteredActivities.length} recorded ${filteredActivities.length === 1 ? 'action' : 'actions'}`
+              : `${filteredVisitors.length} recorded ${filteredVisitors.length === 1 ? 'visit' : 'visits'}`}
+          </span>
 
-          <div className="flex items-center space-x-2.5 w-full sm:w-auto justify-end">
+          <div className="flex items-center space-x-2">
             <button
+              type="button"
               onClick={() => exportActivityLogsToCsv(filteredActivities)}
-              className="px-3.5 py-1.5 rounded-xl bg-white hover:bg-stone-50 text-stone-800 border border-stone-300 font-medium text-xs transition-colors cursor-pointer flex items-center space-x-1.5 shadow-2xs"
-              title="Download filtered activity log as CSV file"
+              className="px-3.5 py-1.5 rounded-lg bg-white hover:bg-stone-50 text-stone-800 border border-stone-200 font-medium text-xs transition-colors cursor-pointer inline-flex items-center space-x-1.5 whitespace-nowrap shrink-0"
             >
               <Download className="w-3.5 h-3.5 text-stone-600" />
-              <span>Export Audit Log (.csv)</span>
+              <span>Export CSV</span>
             </button>
 
             <button
+              type="button"
               onClick={onClose}
-              className="px-4 py-1.5 rounded-xl bg-gradient-to-r from-[#0d281e] to-[#153e2e] text-[#dfb76c] hover:text-white font-semibold text-xs border border-[#c5a059]/60 transition-all cursor-pointer shadow-xs"
+              className="px-4 py-1.5 rounded-lg bg-[#0d281e] hover:bg-[#153e2e] text-[#dfb76c] font-semibold text-xs transition-colors cursor-pointer whitespace-nowrap shrink-0"
             >
               Close
             </button>
