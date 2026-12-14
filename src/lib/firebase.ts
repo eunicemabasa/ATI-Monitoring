@@ -15,6 +15,10 @@ import {
   getAuth,
   GoogleAuthProvider,
   signInWithPopup,
+  signInWithRedirect,
+  getRedirectResult,
+  setPersistence,
+  browserLocalPersistence,
   signOut,
   onAuthStateChanged,
   User as FirebaseUser,
@@ -562,16 +566,11 @@ export async function saveUserProfileToFirestore(user: AuthUser): Promise<void> 
   }
 }
 
-/**
- * Sign in using Firebase Google Popup Auth
- */
-export async function signInWithGooglePopup(): Promise<AuthUser> {
-  const result = await signInWithPopup(auth, googleProvider);
-  const user = result.user;
+function mapFirebaseUserToAuthUser(user: FirebaseUser): AuthUser {
   const email = user.email || '';
   const roleInfo = getUserRoleInfo(email);
 
-  const authUser: AuthUser = {
+  return {
     id: user.uid,
     name: user.displayName || (roleInfo.isSuperAdmin ? 'HR Super Admin' : 'Authorized Viewer'),
     email,
@@ -583,11 +582,180 @@ export async function signInWithGooglePopup(): Promise<AuthUser> {
     authProvider: 'google',
     signedInAt: new Date().toISOString(),
   };
+}
 
-  // Persist user profile to Firestore
-  await saveUserProfileToFirestore(authUser);
+function createGoogleProvider(loginHint?: string): GoogleAuthProvider {
+  const provider = new GoogleAuthProvider();
+  const params: Record<string, string> = {
+    prompt: 'select_account',
+  };
+  if (loginHint && loginHint.trim()) {
+    params.login_hint = loginHint.trim();
+  }
+  provider.setCustomParameters(params);
+  return provider;
+}
 
-  return authUser;
+export interface GoogleAuthAttemptResult {
+  status: 'success' | 'redirecting';
+  user?: AuthUser;
+}
+
+export function isRunningInIframe(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.self !== window.top;
+  } catch {
+    return true;
+  }
+}
+
+export function formatGoogleAuthError(error: unknown): {
+  code: string;
+  message: string;
+  canOpenNewTab: boolean;
+  isUnauthorizedDomain: boolean;
+} {
+  const errObj = error as { code?: string; message?: string } | null;
+  const code = errObj?.code || '';
+  const hostname = typeof window !== 'undefined' ? window.location.hostname : '';
+  const inIframe = isRunningInIframe();
+
+  switch (code) {
+    case 'auth/popup-closed-by-user':
+      return {
+        code,
+        message: inIframe
+          ? 'The Google Sign-In window closed before completing authentication. If your browser blocks embedded popups, open the app in a new tab to sign in.'
+          : 'Sign-in window was closed before completing Google authentication. Please try again.',
+        canOpenNewTab: inIframe,
+        isUnauthorizedDomain: false,
+      };
+    case 'auth/cancelled-popup-request':
+      return {
+        code,
+        message: 'A Google Sign-In prompt is already active. Please complete or close it and try again.',
+        canOpenNewTab: false,
+        isUnauthorizedDomain: false,
+      };
+    case 'auth/popup-blocked':
+      return {
+        code,
+        message: inIframe
+          ? 'Your browser blocked the Google Sign-In popup inside this preview frame. Please allow popups for this site or open the app in a new tab.'
+          : 'Your browser blocked the Google Sign-In popup. Please allow popups for this site and try again.',
+        canOpenNewTab: inIframe,
+        isUnauthorizedDomain: false,
+      };
+    case 'auth/unauthorized-domain':
+      return {
+        code,
+        message: `This domain ("${hostname || 'current host'}") is not listed under Authorized Domains in Firebase Authentication. Add it in Firebase Console → Authentication → Settings → Authorized domains.`,
+        canOpenNewTab: false,
+        isUnauthorizedDomain: true,
+      };
+    case 'auth/operation-not-allowed':
+      return {
+        code,
+        message: 'Google Sign-In is currently disabled in Firebase Authentication. Enable the Google provider in Firebase Console → Authentication → Sign-in method.',
+        canOpenNewTab: false,
+        isUnauthorizedDomain: false,
+      };
+    case 'auth/operation-not-supported-in-this-environment':
+    case 'auth/web-storage-unsupported':
+      return {
+        code,
+        message: 'Your browser or preview frame restricts web storage/third-party cookies required by Google Sign-In. Open the app in a new tab or enable cookies for this site.',
+        canOpenNewTab: inIframe,
+        isUnauthorizedDomain: false,
+      };
+    case 'auth/network-request-failed':
+      return {
+        code,
+        message: 'Network error while connecting to Google Authentication. Check your internet connection and try again.',
+        canOpenNewTab: false,
+        isUnauthorizedDomain: false,
+      };
+    default:
+      return {
+        code,
+        message: errObj?.message
+          ? `Google Sign-In failed (${code || 'error'}): ${errObj.message}`
+          : 'Could not complete Google Sign-In. Please try again or open the app in a new tab.',
+        canOpenNewTab: inIframe,
+        isUnauthorizedDomain: false,
+      };
+  }
+}
+
+let activeGoogleSignInPromise: Promise<GoogleAuthAttemptResult> | null = null;
+
+/**
+ * Sign in using Firebase Google Popup Auth, with automatic redirect fallback in top-level windows
+ */
+export async function signInWithGoogleAuth(loginHint?: string): Promise<GoogleAuthAttemptResult> {
+  if (activeGoogleSignInPromise) {
+    return activeGoogleSignInPromise;
+  }
+
+  activeGoogleSignInPromise = (async (): Promise<GoogleAuthAttemptResult> => {
+    try {
+      await setPersistence(auth, browserLocalPersistence).catch(() => {});
+      const provider = createGoogleProvider(loginHint);
+      const result = await signInWithPopup(auth, provider);
+      const authUser = mapFirebaseUserToAuthUser(result.user);
+      saveUserProfileToFirestore(authUser).catch(() => {});
+      return { status: 'success', user: authUser };
+    } catch (err: any) {
+      const code = err?.code || '';
+      const shouldFallbackToRedirect =
+        !isRunningInIframe() &&
+        (code === 'auth/popup-blocked' ||
+          code === 'auth/operation-not-supported-in-this-environment' ||
+          code === 'auth/web-storage-unsupported');
+
+      if (shouldFallbackToRedirect) {
+        const provider = createGoogleProvider(loginHint);
+        await signInWithRedirect(auth, provider);
+        return { status: 'redirecting' };
+      }
+
+      throw err;
+    }
+  })();
+
+  try {
+    return await activeGoogleSignInPromise;
+  } finally {
+    activeGoogleSignInPromise = null;
+  }
+}
+
+/**
+ * Legacy helper wrapper returning AuthUser directly via popup
+ */
+export async function signInWithGooglePopup(loginHint?: string): Promise<AuthUser> {
+  const res = await signInWithGoogleAuth(loginHint);
+  if (!res.user) {
+    throw new Error('Redirecting to Google Sign-In...');
+  }
+  return res.user;
+}
+
+/**
+ * Complete pending redirect login if the user returned from signInWithRedirect
+ */
+export async function checkGoogleRedirectResult(): Promise<AuthUser | null> {
+  try {
+    const result = await getRedirectResult(auth);
+    if (!result || !result.user) return null;
+    const authUser = mapFirebaseUserToAuthUser(result.user);
+    saveUserProfileToFirestore(authUser).catch(() => {});
+    return authUser;
+  } catch (err) {
+    console.warn('Google redirect sign-in check failed:', err);
+    throw err;
+  }
 }
 
 /**
@@ -668,21 +836,7 @@ export async function signOutFromFirebase(): Promise<void> {
 export function onAuthStateChange(callback: (user: AuthUser | null) => void): () => void {
   return onAuthStateChanged(auth, (firebaseUser: FirebaseUser | null) => {
     if (firebaseUser) {
-      const email = firebaseUser.email || '';
-      const roleInfo = getUserRoleInfo(email);
-      const authUser: AuthUser = {
-        id: firebaseUser.uid,
-        name: firebaseUser.displayName || (roleInfo.isSuperAdmin ? 'HR Super Admin' : 'Authorized Viewer'),
-        email,
-        avatarUrl:
-          firebaseUser.photoURL ||
-          `https://ui-avatars.com/api/?name=${encodeURIComponent(firebaseUser.displayName || 'Official')}&background=${roleInfo.isSuperAdmin ? '0d281e' : '1e3a5f'}&color=${roleInfo.isSuperAdmin ? 'dfb76c' : 'ffffff'}`,
-        role: roleInfo.roleTitle,
-        isSuperAdmin: roleInfo.isSuperAdmin,
-        authProvider: 'google',
-        signedInAt: new Date().toISOString(),
-      };
-      callback(authUser);
+      callback(mapFirebaseUserToAuthUser(firebaseUser));
     } else {
       callback(null);
     }

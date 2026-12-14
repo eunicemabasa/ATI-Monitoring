@@ -72,6 +72,9 @@ import {
   subscribeToCategories,
   subscribeToMonitoringYears,
   signOutFromFirebase,
+  onAuthStateChange,
+  checkGoogleRedirectResult,
+  formatGoogleAuthError,
 } from './lib/firebase';
 
 export default function App() {
@@ -415,6 +418,67 @@ export default function App() {
 
   const hasSeededRecordsRef = useRef(false);
   const hasSeededCategoriesRef = useRef(false);
+  const hasHandledRedirectRef = useRef(false);
+
+  // Sync Firebase Auth session & handle Google redirect fallback on boot
+  useEffect(() => {
+    let active = true;
+
+    checkGoogleRedirectResult()
+      .then((redirectUser) => {
+        if (!active || !redirectUser || hasHandledRedirectRef.current) return;
+        hasHandledRedirectRef.current = true;
+        const roleInfo = getUserRoleInfo(redirectUser.email);
+        const normalizedUser: AuthUser = {
+          ...redirectUser,
+          role: roleInfo.roleTitle,
+          isSuperAdmin: roleInfo.isSuperAdmin,
+        };
+        setCurrentUser(normalizedUser);
+        saveAuthUser(normalizedUser);
+        const { allVisitors } = recordVisitorSession(normalizedUser);
+        setVisitors(allVisitors);
+        showToast(`Signed in with Google as ${normalizedUser.name}.`);
+        recordUserActivity(normalizedUser, {
+          actionType: 'login',
+          actionTitle: 'Signed In with Google Workspace',
+          actionDetails: `Authorized as ${normalizedUser.name} (${normalizedUser.role}).`,
+          targetEntity: normalizedUser.email,
+        });
+      })
+      .catch((err) => {
+        if (!active) return;
+        const formatted = formatGoogleAuthError(err);
+        showToast(formatted.message, 'error');
+      });
+
+    const unsubAuth = onAuthStateChange((firebaseUser) => {
+      if (!active) return;
+      if (firebaseUser) {
+        setCurrentUser((prev) => {
+          const sameUser =
+            prev &&
+            (prev.id === firebaseUser.id ||
+              prev.email.toLowerCase() === firebaseUser.email.toLowerCase());
+          const nextUser: AuthUser = {
+            ...firebaseUser,
+            department: sameUser ? prev.department : firebaseUser.department,
+            phone: sameUser ? prev.phone : firebaseUser.phone,
+          };
+          saveAuthUser(nextUser);
+          return nextUser;
+        });
+      } else {
+        setCurrentUser(null);
+        saveAuthUser(null);
+      }
+    });
+
+    return () => {
+      active = false;
+      unsubAuth();
+    };
+  }, [showToast]);
 
   // Real-time Firestore synchronization (keeps both Admin and Viewer's Only portal live-updated)
   useEffect(() => {
@@ -929,7 +993,11 @@ export default function App() {
             id="toast-notification"
             className="fixed bottom-6 right-6 z-50 px-4 py-3 rounded-xl shadow-xl border bg-slate-900 text-white border-slate-700 flex items-center space-x-2.5 text-xs font-medium animate-in fade-in slide-in-from-bottom-5 duration-200"
           >
-            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+            {toastMessage.type === 'error' ? (
+              <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
+            ) : (
+              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+            )}
             <span>{toastMessage.text}</span>
             <button
               onClick={() => setToastMessage(null)}

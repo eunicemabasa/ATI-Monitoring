@@ -1,8 +1,8 @@
 import React, { useState } from 'react';
 import { AuthUser } from '../types';
-import { AlertCircle } from 'lucide-react';
+import { AlertCircle, ExternalLink } from 'lucide-react';
 import { AtiLogo } from './AtiLogo';
-import { signInWithGooglePopup } from '../lib/firebase';
+import { signInWithGoogleAuth, formatGoogleAuthError } from '../lib/firebase';
 
 interface LandingLoginPageProps {
   onSignInSuccess: (user: AuthUser) => void;
@@ -11,25 +11,38 @@ interface LandingLoginPageProps {
 export const LandingLoginPage: React.FC<LandingLoginPageProps> = ({ onSignInSuccess }) => {
   const [isLoading, setIsLoading] = useState(false);
   const [loadingMessage, setLoadingMessage] = useState('Signing in with Google...');
-  const [authNotice, setAuthNotice] = useState<string | null>(null);
+  const [authNotice, setAuthNotice] = useState<{
+    message: string;
+    canOpenNewTab?: boolean;
+    isUnauthorizedDomain?: boolean;
+  } | null>(null);
 
   const handleGoogleAuth = async () => {
+    if (isLoading) return;
     setIsLoading(true);
     setAuthNotice(null);
     setLoadingMessage('Opening Google Authentication...');
 
     try {
-      // Attempt real Firebase Google Auth popup
-      const user = await signInWithGooglePopup();
-      setLoadingMessage('Authorizing L&D Workspace...');
-      setTimeout(() => {
+      const result = await signInWithGoogleAuth();
+      if (result.status === 'redirecting') {
+        setLoadingMessage('Redirecting to Google Sign-In...');
+        return;
+      }
+      if (result.user) {
+        setLoadingMessage('Authorizing L&D Workspace...');
         setIsLoading(false);
-        onSignInSuccess(user);
-      }, 400);
-    } catch (error: any) {
-      console.warn('Firebase popup sign-in encountered error or was closed:', error);
+        onSignInSuccess(result.user);
+      }
+    } catch (error: unknown) {
+      console.warn('Firebase Google sign-in encountered error:', error);
       setIsLoading(false);
-      setAuthNotice('Google sign-in popup was cancelled or blocked. Please try again.');
+      const formatted = formatGoogleAuthError(error);
+      setAuthNotice({
+        message: formatted.message,
+        canOpenNewTab: formatted.canOpenNewTab,
+        isUnauthorizedDomain: formatted.isUnauthorizedDomain,
+      });
     }
   };
 
@@ -165,17 +178,43 @@ export const LandingLoginPage: React.FC<LandingLoginPageProps> = ({ onSignInSucc
                 </p>
 
                 {authNotice && (
-                  <div className="mb-4 p-3 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-xs text-left flex items-start space-x-2 w-full">
-                    <AlertCircle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
-                    <span>{authNotice}</span>
+                  <div className="mb-4 p-3 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-xs text-left space-y-2 w-full">
+                    <div className="flex items-start space-x-2">
+                      <AlertCircle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                      <span className="leading-relaxed">{authNotice.message}</span>
+                    </div>
+                    {authNotice.canOpenNewTab && typeof window !== 'undefined' && (
+                      <a
+                        href={window.location.href}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center space-x-1.5 text-[11px] font-semibold text-[#0d281e] hover:text-[#153e2e] underline pl-6"
+                      >
+                        <span>Open App in New Tab to Sign In</span>
+                        <ExternalLink className="w-3 h-3" />
+                      </a>
+                    )}
+                    {authNotice.isUnauthorizedDomain && (
+                      <a
+                        href="https://console.firebase.google.com/project/gen-lang-client-0423123835/authentication/settings"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center space-x-1.5 text-[11px] font-semibold text-[#0d281e] hover:text-[#153e2e] underline pl-6"
+                      >
+                        <span>Open Firebase Authorized Domains</span>
+                        <ExternalLink className="w-3 h-3" />
+                      </a>
+                    )}
                   </div>
                 )}
 
                 {/* Classic Forest Green & Gold Button */}
                 <button
                   id="main-google-signin-btn"
+                  type="button"
+                  disabled={isLoading}
                   onClick={handleGoogleAuth}
-                  className="w-full flex items-center justify-center space-x-3 py-3 px-5 rounded-xl bg-[#0d281e] hover:bg-[#153e2e] text-white border border-[#c5a059]/70 shadow-md hover:shadow-lg transition-all cursor-pointer group active:scale-[0.99]"
+                  className="w-full flex items-center justify-center space-x-3 py-3 px-5 rounded-xl bg-[#0d281e] hover:bg-[#153e2e] text-white border border-[#c5a059]/70 shadow-md hover:shadow-lg transition-all cursor-pointer group active:scale-[0.99] disabled:opacity-60"
                 >
                   <div className="w-5 h-5 rounded-full bg-white flex items-center justify-center p-0.5 shrink-0 shadow-2xs">
                     <svg viewBox="0 0 24 24" className="w-3.5 h-3.5">

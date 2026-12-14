@@ -2,8 +2,7 @@ import React, { useState } from 'react';
 import { AuthUser } from '../types';
 import { AtiLogo } from './AtiLogo';
 import { X, ShieldCheck, CheckCircle2, Building, RefreshCw, AlertCircle, Eye, ShieldAlert, ExternalLink, Database } from 'lucide-react';
-import { signInWithGooglePopup } from '../lib/firebase';
-import { formatAuthUser, SUPER_ADMIN_EMAILS } from '../utils/auth';
+import { signInWithGoogleAuth, formatGoogleAuthError } from '../lib/firebase';
 
 interface GoogleSignInModalProps {
   isOpen: boolean;
@@ -21,7 +20,11 @@ export const GoogleSignInModal: React.FC<GoogleSignInModalProps> = ({
   onSignInSuccess,
 }) => {
   const [isAuthenticating, setIsAuthenticating] = useState(false);
-  const [authError, setAuthError] = useState<string | null>(null);
+  const [authError, setAuthError] = useState<{
+    message: string;
+    canOpenNewTab?: boolean;
+    isUnauthorizedDomain?: boolean;
+  } | null>(null);
 
   if (!isOpen) return null;
 
@@ -35,32 +38,27 @@ export const GoogleSignInModal: React.FC<GoogleSignInModalProps> = ({
     onClose();
   };
 
-  const handlePredefinedSignIn = (name: string, email: string) => {
-    const user = formatAuthUser({
-      id: `usr-google-${Date.now().toString().slice(-4)}`,
-      name,
-      email,
-    });
-    dispatchAuth(user);
-  };
-
-  const handleAnotherGoogleAccountSignIn = async () => {
+  const handleGoogleAccountSignIn = async (loginHint?: string) => {
+    if (isAuthenticating) return;
     setIsAuthenticating(true);
     setAuthError(null);
 
     try {
-      // Trigger actual Google OAuth popup authentication
-      const user = await signInWithGooglePopup();
-      dispatchAuth(user);
-    } catch (err: any) {
-      console.warn('Google sign-in attempt error:', err);
-      if (err?.code === 'auth/popup-closed-by-user') {
-        setAuthError('Sign-in cancelled. Please complete the Google Sign-In prompt.');
-      } else if (err?.code === 'auth/popup-blocked') {
-        setAuthError('Sign-in popup was blocked by your browser. Please allow popups.');
-      } else {
-        setAuthError('Could not authenticate with Google. Only verified Google accounts are permitted.');
+      const result = await signInWithGoogleAuth(loginHint);
+      if (result.status === 'redirecting') {
+        return;
       }
+      if (result.user) {
+        dispatchAuth(result.user);
+      }
+    } catch (err: unknown) {
+      console.warn('Google sign-in attempt error:', err);
+      const formatted = formatGoogleAuthError(err);
+      setAuthError({
+        message: formatted.message,
+        canOpenNewTab: formatted.canOpenNewTab,
+        isUnauthorizedDomain: formatted.isUnauthorizedDomain,
+      });
     } finally {
       setIsAuthenticating(false);
     }
@@ -132,22 +130,47 @@ export const GoogleSignInModal: React.FC<GoogleSignInModalProps> = ({
           </div>
 
           {authError && (
-            <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-center space-x-2">
-              <AlertCircle className="w-4 h-4 shrink-0 text-rose-600" />
-              <span>{authError}</span>
+            <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs space-y-1.5">
+              <div className="flex items-start space-x-2">
+                <AlertCircle className="w-4 h-4 shrink-0 text-rose-600 mt-0.5" />
+                <span className="leading-relaxed">{authError.message}</span>
+              </div>
+              {authError.canOpenNewTab && typeof window !== 'undefined' && (
+                <a
+                  href={window.location.href}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center space-x-1 text-[11px] font-semibold text-rose-900 underline pl-6"
+                >
+                  <span>Open App in New Tab to Sign In</span>
+                  <ExternalLink className="w-3 h-3" />
+                </a>
+              )}
+              {authError.isUnauthorizedDomain && (
+                <a
+                  href="https://console.firebase.google.com/project/gen-lang-client-0423123835/authentication/settings"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center space-x-1 text-[11px] font-semibold text-rose-900 underline pl-6"
+                >
+                  <span>Open Firebase Authorized Domains</span>
+                  <ExternalLink className="w-3 h-3" />
+                </a>
+              )}
             </div>
           )}
 
           <div className="space-y-2.5">
             <span className="text-[10px] font-bold text-stone-500 uppercase tracking-wider block">
-              Authorized Super Admin Profiles (Full Access)
+              Authorized Super Admin Profiles (Google Sign-In)
             </span>
 
             {/* Super Admin 1: Eunice Mabasa */}
             <button
               id="select-superadmin-eunice-btn"
-              onClick={() => handlePredefinedSignIn('Eunice Mabasa', 'eunice.mabasa@neu.edu.ph')}
-              className="w-full flex items-center justify-between p-3 border-2 border-[#c5a059] hover:border-[#dfb76c] bg-[#fbf7ed] hover:bg-[#faf5e8] rounded-xl transition-all text-left group cursor-pointer shadow-2xs"
+              disabled={isAuthenticating}
+              onClick={() => handleGoogleAccountSignIn('eunice.mabasa@neu.edu.ph')}
+              className="w-full flex items-center justify-between p-3 border-2 border-[#c5a059] hover:border-[#dfb76c] bg-[#fbf7ed] hover:bg-[#faf5e8] rounded-xl transition-all text-left group cursor-pointer shadow-2xs disabled:opacity-60"
             >
               <div className="flex items-center space-x-3 min-w-0">
                 <div className="w-9 h-9 rounded-full bg-[#0d281e] text-[#dfb76c] border border-[#c5a059]/60 flex items-center justify-center font-classic font-bold text-xs shrink-0 shadow-xs">
@@ -170,8 +193,9 @@ export const GoogleSignInModal: React.FC<GoogleSignInModalProps> = ({
             {/* Super Admin 2: c.nino.ati.da@gmail.com */}
             <button
               id="select-superadmin-cnino-btn"
-              onClick={() => handlePredefinedSignIn('C. Niño (ATI DA)', 'c.nino.ati.da@gmail.com')}
-              className="w-full flex items-center justify-between p-3 border border-emerald-300 hover:border-emerald-500 bg-emerald-50/50 hover:bg-emerald-50 rounded-xl transition-all text-left group cursor-pointer shadow-2xs"
+              disabled={isAuthenticating}
+              onClick={() => handleGoogleAccountSignIn('c.nino.ati.da@gmail.com')}
+              className="w-full flex items-center justify-between p-3 border border-emerald-300 hover:border-emerald-500 bg-emerald-50/50 hover:bg-emerald-50 rounded-xl transition-all text-left group cursor-pointer shadow-2xs disabled:opacity-60"
             >
               <div className="flex items-center space-x-3 min-w-0">
                 <div className="w-9 h-9 rounded-full bg-[#133a2b] text-[#dfb76c] border border-emerald-600/40 flex items-center justify-center font-classic font-bold text-xs shrink-0 shadow-xs">
@@ -194,8 +218,9 @@ export const GoogleSignInModal: React.FC<GoogleSignInModalProps> = ({
             {/* Super Admin 3: h.ambrosio.ati.da@gmail.com */}
             <button
               id="select-superadmin-hambrosio-btn"
-              onClick={() => handlePredefinedSignIn('H. Ambrosio (ATI DA)', 'h.ambrosio.ati.da@gmail.com')}
-              className="w-full flex items-center justify-between p-3 border border-emerald-300 hover:border-emerald-500 bg-emerald-50/50 hover:bg-emerald-50 rounded-xl transition-all text-left group cursor-pointer shadow-2xs"
+              disabled={isAuthenticating}
+              onClick={() => handleGoogleAccountSignIn('h.ambrosio.ati.da@gmail.com')}
+              className="w-full flex items-center justify-between p-3 border border-emerald-300 hover:border-emerald-500 bg-emerald-50/50 hover:bg-emerald-50 rounded-xl transition-all text-left group cursor-pointer shadow-2xs disabled:opacity-60"
             >
               <div className="flex items-center space-x-3 min-w-0">
                 <div className="w-9 h-9 rounded-full bg-[#133a2b] text-[#dfb76c] border border-emerald-600/40 flex items-center justify-center font-classic font-bold text-xs shrink-0 shadow-xs">
@@ -216,39 +241,15 @@ export const GoogleSignInModal: React.FC<GoogleSignInModalProps> = ({
             </button>
 
             <span className="text-[10px] font-bold text-stone-500 uppercase tracking-wider block pt-2">
-              Standard User Profile (Viewing Only)
+              Standard Google Account (Viewing Only)
             </span>
-
-            {/* Viewer: Standard Gmail Account */}
-            <button
-              id="select-viewer-gmail-btn"
-              onClick={() => handlePredefinedSignIn('Standard Staff (Viewer)', 'viewer.staff@gmail.com')}
-              className="w-full flex items-center justify-between p-3 border border-sky-300 hover:border-sky-500 bg-sky-50/60 hover:bg-sky-50 rounded-xl transition-all text-left group cursor-pointer shadow-2xs"
-            >
-              <div className="flex items-center space-x-3 min-w-0">
-                <div className="w-9 h-9 rounded-full bg-sky-900 text-sky-100 flex items-center justify-center font-bold text-xs shrink-0 shadow-xs">
-                  VU
-                </div>
-                <div className="min-w-0">
-                  <div className="flex items-center space-x-1.5 flex-wrap">
-                    <span className="font-semibold text-sky-950 text-xs">Standard Gmail User</span>
-                    <span className="bg-sky-100 text-sky-800 border border-sky-300 text-[9px] font-semibold px-1.5 py-0.2 rounded font-mono">
-                      Viewing Only
-                    </span>
-                  </div>
-                  <p className="text-[11px] text-stone-600 font-mono truncate">viewer.staff@gmail.com</p>
-                  <p className="text-[10px] text-sky-700 font-medium">View dashboards, rosters, & reports (Read-only)</p>
-                </div>
-              </div>
-              <Eye className="w-4 h-4 text-sky-700 shrink-0 ml-2" />
-            </button>
 
             {/* Real Google OAuth popup button */}
             <button
               id="sign-in-another-google-account-btn"
               disabled={isAuthenticating}
-              onClick={handleAnotherGoogleAccountSignIn}
-              className="w-full flex items-center justify-center space-x-2.5 py-3 px-4 rounded-xl border border-stone-300 hover:border-[#0d281e] hover:bg-stone-50 text-slate-800 transition-all font-medium text-xs shadow-2xs cursor-pointer disabled:opacity-60 mt-2"
+              onClick={() => handleGoogleAccountSignIn()}
+              className="w-full flex items-center justify-center space-x-2.5 py-3 px-4 rounded-xl border border-stone-300 hover:border-[#0d281e] hover:bg-stone-50 text-slate-800 transition-all font-medium text-xs shadow-2xs cursor-pointer disabled:opacity-60 mt-1"
             >
               {isAuthenticating ? (
                 <>
